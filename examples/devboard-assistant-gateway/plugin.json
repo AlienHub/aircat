@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "devboard-assistant",
+  "version": "0.2.0",
+  "description": "通过 AirCat HTTP MCP 网关核对 DevBoard 工单和项目决定。"
+}

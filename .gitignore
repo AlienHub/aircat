@@ -1,0 +1,6 @@
+/dist/
+/desktop/node_modules/
+/desktop/ui-dist/
+/desktop/src-tauri/binaries/
+/desktop/src-tauri/gen/
+/desktop/src-tauri/target/

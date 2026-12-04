@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "devboard-assistant",
+  "version": "0.1.0",
+  "description": "从 Compose revision 6 提取的 DevBoard 维护助手，随包提供任务核对简报 Skill。"
+}

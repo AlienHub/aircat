@@ -1,0 +1,11 @@
+{
+  "mcp_servers": {
+    "devboard": {
+      "type": "gateway",
+      "connection": "devboard",
+      "tools": [
+        "task_get"
+      ]
+    }
+  }
+}

@@ -1,0 +1,125 @@
+/* Radix Colors 3.0.0, Orange and Gray sRGB scales.
+   https://www.radix-ui.com/colors
+
+MIT License
+
+Copyright (c) 2021 Radix
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+:root {
+  color-scheme: light;
+  --gray-1: #fcfcfc;
+  --gray-2: #f9f9f9;
+  --gray-3: #f0f0f0;
+  --gray-4: #e8e8e8;
+  --gray-5: #e0e0e0;
+  --gray-6: #d9d9d9;
+  --gray-7: #cecece;
+  --gray-8: #bbbbbb;
+  --gray-9: #8d8d8d;
+  --gray-10: #838383;
+  --gray-11: #646464;
+  --gray-12: #202020;
+  --orange-1: #fefcfb;
+  --orange-2: #fff7ed;
+  --orange-3: #ffefd6;
+  --orange-4: #ffdfb5;
+  --orange-5: #ffd19a;
+  --orange-6: #ffc182;
+  --orange-7: #f5ae73;
+  --orange-8: #ec9455;
+  --orange-9: #f76b15;
+  --orange-10: #ef5f00;
+  --orange-11: #cc4e00;
+  --orange-12: #582d1d;
+  --background: var(--gray-2);
+  --panel: var(--gray-1);
+  --field: var(--gray-1);
+  --ink: var(--gray-12);
+  --muted: var(--gray-11);
+  --line: var(--gray-6);
+  --control-line: var(--gray-9);
+  --subtle: var(--gray-3);
+  --hover: var(--gray-4);
+  --accent: var(--orange-11);
+  --accent-text: var(--orange-12);
+  --accent-fill: var(--orange-9);
+  --accent-hover: var(--orange-10);
+  --accent-foreground: #202020;
+  --selected: var(--orange-3);
+  --selected-hover: var(--orange-4);
+  --radius-control: 7px;
+  --radius-panel: 10px;
+  --radius-dialog: 12px;
+  --control-height: 34px;
+  --shadow-menu: 0 8px 24px #0003;
+  --shadow-dialog: 0 14px 42px #0004;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --gray-1: #111111;
+  --gray-2: #191919;
+  --gray-3: #222222;
+  --gray-4: #2a2a2a;
+  --gray-5: #313131;
+  --gray-6: #3a3a3a;
+  --gray-7: #484848;
+  --gray-8: #606060;
+  --gray-9: #6e6e6e;
+  --gray-10: #7b7b7b;
+  --gray-11: #b4b4b4;
+  --gray-12: #eeeeee;
+  --orange-1: #17120e;
+  --orange-2: #1e160f;
+  --orange-3: #331e0b;
+  --orange-4: #462100;
+  --orange-5: #562800;
+  --orange-6: #66350c;
+  --orange-7: #7e451d;
+  --orange-8: #a35829;
+  --orange-9: #f76b15;
+  --orange-10: #ff801f;
+  --orange-11: #ffa057;
+  --orange-12: #ffe0c2;
+  --background: var(--gray-1);
+  --panel: var(--gray-2);
+  --accent-text: var(--orange-11);
+}
+
+.button, .icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  background: var(--panel);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled), .icon-button:hover:not(:disabled) { background: var(--subtle); }
+.button.primary { font-weight: 610; color: var(--accent-foreground); border-color: var(--accent-fill); background: var(--accent-fill); }
+.button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.icon-button { width: var(--control-height); padding: 0; color: var(--muted); border-color: transparent; background: transparent; }

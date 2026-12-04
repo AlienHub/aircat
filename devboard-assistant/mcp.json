@@ -1,0 +1,14 @@
+{
+  "mcp_servers": {
+    "devboard": {
+      "type": "remote",
+      "transport": "http",
+      "url": "https://devboard.chaitin.net/devboard/api/mcp",
+      "authentication": {
+        "header": "Authorization",
+        "scheme": "Bearer",
+        "token_env_var": "DEVBOARD_MCP_TOKEN"
+      }
+    }
+  }
+}
