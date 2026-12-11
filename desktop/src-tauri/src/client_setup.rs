@@ -25,6 +25,39 @@ pub struct ConfiguredClient {
     server: String,
 }
 
+#[derive(Serialize)]
+pub struct ClientSetupStatus {
+    pub id: &'static str,
+    pub configured: bool,
+    pub current: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server: String,
+}
+
+struct FoundServer {
+    name: String,
+    current: bool,
+}
+
+pub fn align_configured_clients(home: &Path, endpoint: &str, token: &str) {
+    if token.is_empty() {
+        return;
+    }
+    for client in [AgentClient::Cursor, AgentClient::Codex, AgentClient::Pi] {
+        let status = client.status(home, endpoint);
+        if status.configured && !status.current {
+            let _ = client.configure(home, endpoint, token);
+        }
+    }
+}
+
+pub fn client_statuses(home: &Path, endpoint: &str) -> Vec<ClientSetupStatus> {
+    [AgentClient::Cursor, AgentClient::Codex, AgentClient::Pi]
+        .into_iter()
+        .map(|client| client.status(home, endpoint))
+        .collect()
+}
+
 impl AgentClient {
     fn config_path(self, home: &Path) -> PathBuf {
         match self {
@@ -66,6 +99,99 @@ impl AgentClient {
             write_config(&target, original.as_ref(), &output, 0o600)?;
         }
         Ok(ConfiguredClient { server })
+    }
+
+    fn status(self, home: &Path, endpoint: &str) -> ClientSetupStatus {
+        let mut status = ClientSetupStatus {
+            id: self.id(),
+            configured: false,
+            current: false,
+            server: String::new(),
+        };
+        if let Ok(Some((content, _))) = read_config(&self.config_path(home)) {
+            if let Some(server) = self.configured_name(&content, endpoint) {
+                status.configured = true;
+                status.current = server.current;
+                status.server = server.name;
+            }
+        }
+        status
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Pi => "pi",
+            Self::Codex => "codex",
+            Self::Cursor => "cursor",
+        }
+    }
+
+    fn configured_name(self, content: &str, endpoint: &str) -> Option<FoundServer> {
+        let mut found = None;
+        let consider =
+            |found: &mut Option<FoundServer>, name: String, url: Option<&str>, marked: bool| {
+                if !matches_server(url, endpoint) {
+                    return;
+                }
+                let current = url == Some(endpoint) && marked;
+                let replace = found.as_ref().is_none_or(|item| current && !item.current);
+                if replace {
+                    *found = Some(FoundServer { name, current });
+                }
+            };
+        match self {
+            Self::Codex => {
+                let document = parse_toml(content).ok()?;
+                if let Some(servers) = document.get("mcp_servers").and_then(Item::as_table_like) {
+                    for (name, entry) in servers.iter() {
+                        let Some(server) = entry.as_table_like() else {
+                            continue;
+                        };
+                        if server.get("command").is_some()
+                            || server.get("enabled").and_then(Item::as_bool) == Some(false)
+                        {
+                            continue;
+                        }
+                        let marked = server
+                            .get("http_headers")
+                            .and_then(Item::as_table_like)
+                            .and_then(toml_client_header)
+                            .is_some_and(|value| value.eq_ignore_ascii_case(self.id()));
+                        consider(
+                            &mut found,
+                            name.to_owned(),
+                            server.get("url").and_then(Item::as_str),
+                            marked,
+                        );
+                    }
+                }
+            }
+            Self::Pi | Self::Cursor => {
+                let document = parse_json(content).ok()?;
+                let Some(servers) = document.get("mcpServers").and_then(Value::as_object) else {
+                    return None;
+                };
+                for (name, entry) in servers {
+                    if entry.get("command").is_some()
+                        || entry.get("enabled").and_then(Value::as_bool) == Some(false)
+                    {
+                        continue;
+                    }
+                    let marked = entry
+                        .get("headers")
+                        .and_then(Value::as_object)
+                        .and_then(json_client_header)
+                        .is_some_and(|value| value.eq_ignore_ascii_case(self.id()));
+                    consider(
+                        &mut found,
+                        name.clone(),
+                        entry.get("url").and_then(Value::as_str),
+                        marked,
+                    );
+                }
+            }
+        }
+        found
     }
 
     fn normalize_name(self, name: &str) -> String {
@@ -228,7 +354,28 @@ fn merge_toml(
         .ok_or("http_headers 必须是 TOML 表")?;
     remove_authorization(headers);
     headers.insert("Authorization", value(format!("Bearer {token}")));
+    assign_client_header_toml(headers, "codex");
     Ok((document.to_string(), name))
+}
+
+fn assign_client_header_toml(headers: &mut dyn toml_edit::TableLike, client: &str) {
+    let keys: Vec<_> = headers
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("X-AirCat-Client"))
+        .map(|(key, _)| key.to_owned())
+        .collect();
+    for key in keys {
+        headers.remove(&key);
+    }
+    headers.insert("X-AirCat-Client", value(client));
+}
+
+fn toml_client_header(headers: &dyn toml_edit::TableLike) -> Option<&str> {
+    headers.iter().find_map(|(key, item)| {
+        key.eq_ignore_ascii_case("X-AirCat-Client")
+            .then(|| item.as_str())
+            .flatten()
+    })
 }
 
 fn remove_authorization(headers: &mut dyn toml_edit::TableLike) {
@@ -240,6 +387,26 @@ fn remove_authorization(headers: &mut dyn toml_edit::TableLike) {
     for key in keys {
         headers.remove(&key);
     }
+}
+
+fn assign_client_header_json(headers: &mut Map<String, Value>, client: &str) {
+    let keys: Vec<_> = headers
+        .keys()
+        .filter(|key| key.eq_ignore_ascii_case("X-AirCat-Client"))
+        .cloned()
+        .collect();
+    for key in keys {
+        headers.remove(&key);
+    }
+    headers.insert("X-AirCat-Client".into(), Value::String(client.to_owned()));
+}
+
+fn json_client_header(headers: &Map<String, Value>) -> Option<&str> {
+    headers.iter().find_map(|(key, value)| {
+        key.eq_ignore_ascii_case("X-AirCat-Client")
+            .then(|| value.as_str())
+            .flatten()
+    })
 }
 
 fn parse_json(content: &str) -> Result<Map<String, Value>, &'static str> {
@@ -295,13 +462,14 @@ fn merge_json(
         "Authorization".into(),
         Value::String(format!("Bearer {token}")),
     );
+    assign_client_header_json(headers, client.id());
     let output = serde_json::to_string_pretty(&document).map_err(|_| "无法生成客户端配置")?;
     Ok((output + "\n", name))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentClient, DocumentMut};
+    use super::{align_configured_clients, AgentClient, DocumentMut};
     use serde_json::{json, Value};
     use std::{fs, os::unix::fs::PermissionsExt};
 
@@ -364,6 +532,10 @@ command = "other"
             Some("Bearer fixture-token")
         );
         assert_eq!(headers.get("X-Client").unwrap().as_str(), Some("Local"));
+        assert_eq!(
+            headers.get("X-AirCat-Client").unwrap().as_str(),
+            Some("codex")
+        );
         let variables = server
             .get("env_http_headers")
             .unwrap()
@@ -408,6 +580,10 @@ command = "other"
                 servers["aircat_local"]["headers"]["Authorization"],
                 "Bearer updated"
             );
+            assert_eq!(
+                servers["aircat_local"]["headers"]["X-AirCat-Client"],
+                client.id()
+            );
             assert_eq!(document["extra"]["pref"], true);
             assert_eq!(
                 fs::metadata(path).unwrap().permissions().mode() & 0o777,
@@ -435,5 +611,51 @@ command = "other"
         let result = AgentClient::Cursor.configure_path(&json, ENDPOINT, TOKEN);
         assert!(matches!(result, Err(message) if !message.contains("do-not-log-this")));
         assert_eq!(fs::read_to_string(json).unwrap(), bad);
+    }
+
+    #[test]
+    fn status_reads_configured_clients_without_reporting_secrets() {
+        let home = tempfile::tempdir().unwrap();
+        let endpoint = "http://127.0.0.1:62725/mcp";
+        fs::create_dir_all(home.path().join(".cursor")).unwrap();
+        fs::write(
+            home.path().join(".cursor/mcp.json"),
+            json!({"mcpServers": {
+                "aircat": {"url": endpoint, "headers": {"Authorization": "Bearer secret-token", "X-AirCat-Client": "cursor"}},
+                "other": {"command": "other"}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        fs::create_dir_all(home.path().join(".codex")).unwrap();
+        fs::write(
+            home.path().join(".codex/config.toml"),
+            format!("[mcp_servers.aircat]\nurl = \"{endpoint}\"\nhttp_headers = {{ Authorization = \"Bearer secret-token\", \"X-AirCat-Client\" = \"codex\" }}\n"),
+        )
+        .unwrap();
+
+        let cursor = AgentClient::Cursor.status(home.path(), endpoint);
+        assert!(cursor.configured && cursor.current && cursor.server == "aircat");
+        let codex = fs::read_to_string(home.path().join(".codex/config.toml")).unwrap();
+        let codex = AgentClient::Codex
+            .configured_name(&codex, endpoint)
+            .unwrap();
+        assert!(codex.current && codex.name == "aircat");
+        let stale = "[mcp_servers.aircat]\nurl = \"http://127.0.0.1:63906/mcp\"\n";
+        let stale = AgentClient::Codex.configured_name(stale, endpoint).unwrap();
+        assert!(!stale.current && stale.name == "aircat");
+        assert!(AgentClient::Pi.configured_name("{}", endpoint).is_none());
+        let stale = "http://127.0.0.1:63906/mcp";
+        fs::write(
+            home.path().join(".cursor/mcp.json"),
+            json!({"mcpServers": {"aircat": {"url": stale}}}).to_string(),
+        )
+        .unwrap();
+        align_configured_clients(home.path(), endpoint, "replacement-token");
+        let updated = fs::read_to_string(home.path().join(".cursor/mcp.json")).unwrap();
+        assert!(updated.contains(endpoint));
+        assert!(!updated.contains(stale));
+        let dumped = serde_json::to_string(&cursor).unwrap();
+        assert!(!dumped.contains("secret-token"));
     }
 }

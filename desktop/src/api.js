@@ -5,6 +5,7 @@ export const desktop = isTauri()
 export const serviceAddress = desktop ? null : window.location.origin
 export const copyToClipboard = (text) => desktop ? invoke('copy_text', { text }) : navigator.clipboard.writeText(text)
 export const configureGatewayClient = (client) => invoke('configure_gateway_client', { client })
+export const clientStatuses = () => desktop ? invoke('gateway_client_status') : Promise.resolve([])
 export const copyClientToken = () => invoke('copy_client_token')
 
 export function makeClient(token) {

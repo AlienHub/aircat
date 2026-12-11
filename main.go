@@ -15,10 +15,10 @@ import (
 	"time"
 )
 
-const defaultAddress = "127.0.0.1:8787"
+const defaultAddress = "127.0.0.1:18888"
 
 const usage = `Usage:
-  aircat serve [-listen 127.0.0.1:8787] [-data DIR]
+  aircat serve [-listen 127.0.0.1:18888] [-data DIR]
 
 Server: AGENTHUB_ADMIN_TOKEN, AGENTHUB_MCP_TOKEN, AGENTHUB_PUBLIC_URL
 `

@@ -5,56 +5,94 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>AirCat</title>
+  <link rel="icon" href="/assets/logo.png">
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/styles.css">
   <script src="/assets/app.js" defer></script>
 </head>
 <body>
+  <!-- Lucide 1.84.0，与 desktop 的 lucide-react 同一套图标。 -->
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M15 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
-    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2m10-10h-2M4 12H2m17.1-7.1-1.4 1.4M6.3 17.7l-1.4 1.4m14.2 0-1.4-1.4M6.3 6.3 4.9 4.9"/></symbol>
-    <symbol id="i-key" viewBox="0 0 24 24"><path d="M14.3 5.8a4.2 4.2 0 1 1 1 6.7L9 18.8H5.2V15l6.3-6.3a4.2 4.2 0 0 1 2.8-2.9Z"/></symbol>
-    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/></symbol>
+    <symbol id="i-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-radio" viewBox="0 0 24 24"><path d="M16.247 7.761a6 6 0 0 1 0 8.478"/><path d="M19.075 4.933a10 10 0 0 1 0 14.134"/><path d="M4.925 19.067a10 10 0 0 1 0-14.134"/><path d="M7.753 16.239a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
   </svg>
 
   <div class="app-shell">
     <header class="window-strip">
-      <div class="brand"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span>AirCat</span></div>
+      <div class="brand"><img class="brand-mark" src="/assets/logo.png" alt="" width="18" height="18"><span>AirCat</span></div>
       <div class="window-actions">
-        <span id="connection" class="service-status" role="status"><i class="status-dot" aria-hidden="true"></i><span>正在连接服务…</span></span>
-        <button type="button" class="icon-button" id="openAuth" aria-label="管理令牌" title="管理令牌"><svg class="icon"><use href="#i-key"/></svg></button>
-        <button type="button" class="icon-button" id="theme" aria-label="切换外观" title="切换外观"><svg class="icon"><use href="#i-sun"/></svg></button>
+        <span id="connection" class="service-status" role="status"><i class="status-dot" aria-hidden="true"></i><span>连接中</span></span>
+        <button type="button" class="icon-button" id="openAuth" aria-label="管理令牌" title="管理令牌"><svg class="icon"><use href="#i-key-round"/></svg></button>
+        <button type="button" class="icon-button" id="theme" aria-label="外观：跟随系统" title="外观：跟随系统"><svg class="icon"><use href="#i-monitor"/></svg></button>
       </div>
     </header>
-    <main class="workspace">
+    <main class="workspace" data-module="access">
+      <nav class="module-nav" aria-label="功能">
+        <button type="button" class="module-tab" data-module="access" aria-pressed="true" aria-label="客户端" title="客户端"><svg class="icon"><use href="#i-radio"/></svg></button>
+        <button type="button" class="module-tab" data-module="upstream" aria-pressed="false" aria-label="上游" title="上游"><svg class="icon"><use href="#i-plug"/></svg></button>
+        <button type="button" class="module-tab" data-module="calls" aria-pressed="false" aria-label="调用" title="调用"><svg class="icon"><use href="#i-activity"/></svg></button>
+      </nav>
       <div class="page">
-        <header class="page-heading"><h1>MCP 网关</h1></header>
+        <header class="page-heading">
+          <button type="button" id="pageBack" class="page-back" hidden aria-label="返回上游"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
+          <h1 id="pageTitle">客户端</h1>
+          <span id="connectionSource" class="source-label" hidden></span>
+          <div class="segmented" id="upstreamSource" role="group" aria-label="上游来源" hidden>
+            <button type="button" data-upstream-view="configured" aria-pressed="true">连接器</button>
+            <button type="button" data-upstream-view="hub" aria-pressed="false">MCP Hub</button>
+          </div>
+          <div class="actions" id="connectionActions" hidden></div>
+          <div class="actions" id="upstreamActions" hidden>
+            <button type="button" id="refreshGateway" class="button" disabled><svg class="icon"><use href="#i-refresh-cw"/></svg>检查全部</button>
+            <button type="button" id="gatewayNew" class="button primary"><svg class="icon"><use href="#i-plus"/></svg>添加上游</button>
+          </div>
+        </header>
         <p id="gatewayNotice" class="notice" role="status">正在加载网关…</p>
         <div id="gateway" class="gateway-content" hidden>
-          <section class="panel exposure-panel" aria-label="网关接入">
-            <header class="panel-heading"><h2>网关接入</h2><span class="transport">Streamable HTTP</span></header>
-            <div class="endpoint"><span class="muted">MCP 地址</span><code id="gatewayAddress"></code>
+          <section class="panel exposure-panel" data-module-panel="access" aria-label="客户端">
+            <div class="endpoint"><span class="muted">地址</span><code id="gatewayAddress"></code>
               <button type="button" id="copyGatewayAddress" class="icon-button" aria-label="复制 MCP 地址" title="复制 MCP 地址"><svg class="icon"><use href="#i-copy"/></svg></button>
             </div>
-            <div class="exposure-footer">
-              <p id="gatewayTokenStatus" class="muted"></p>
-              <button type="button" id="openGatewayClient" class="button" disabled>接入客户端</button>
+            <ul class="record-list agent-list" aria-label="客户端">
+              <li data-agent="cursor">
+                <span class="agent-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z"/></svg></span>
+                <strong>Cursor</strong>
+                <div class="agent-state"><span class="status-tag off">未连接</span><button type="button" class="button" data-agent-config="Cursor">复制配置</button></div>
+              </li>
+              <li data-agent="codex">
+                <span class="agent-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"/></svg></span>
+                <strong>Codex</strong>
+                <div class="agent-state"><span class="status-tag off">未连接</span><button type="button" class="button" data-agent-config="Codex">复制配置</button></div>
+              </li>
+              <li data-agent="pi">
+                <span class="agent-mark color"><svg viewBox="0 0 800 800" aria-hidden="true"><path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/><path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/><path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/></svg></span>
+                <strong>Pi</strong>
+                <div class="agent-state"><span class="status-tag off">未连接</span><button type="button" class="button" data-agent-config="Pi">复制配置</button></div>
+              </li>
+            </ul>
+          </section>
+          <section class="panel" data-module-panel="upstream" aria-label="上游连接" hidden>
+            <div id="gatewayBuiltins" hidden></div>
+            <div id="gatewayList" class="record-list gateway-connections"></div>
+            <div id="gatewayDetail" class="connection-detail" hidden>
+              <div id="connectionSummary"></div>
+              <div id="connectionTools"></div>
             </div>
           </section>
-          <section class="panel" aria-labelledby="upstreamHeading">
+          <section class="panel" data-module-panel="calls" aria-label="工具调用" hidden>
             <header class="panel-heading">
-              <h2 id="upstreamHeading">上游连接</h2>
-              <div class="actions">
-                <button type="button" id="refreshGateway" class="button" disabled>检查全部</button>
-                <button type="button" id="gatewayNew" class="button primary"><svg class="icon"><use href="#i-add"/></svg>添加上游</button>
-              </div>
+              <dl id="gatewayActivity" class="metrics" hidden></dl>
             </header>
-            <div id="gatewayList" class="record-list gateway-connections"></div>
-          </section>
-          <section class="panel" aria-labelledby="activityHeading">
-            <h2 id="activityHeading">最近聚合工具调用</h2>
-            <p id="gatewayActivity" class="gateway-activity-summary muted" hidden></p>
             <div id="gatewayCalls" class="record-list"></div>
           </section>
         </div>
@@ -64,8 +102,9 @@
 
   <dialog id="gatewayEditor" aria-labelledby="gatewayFormTitle">
     <form id="gatewayForm" class="dialog-content">
-      <div class="dialog-head"><h2 id="gatewayFormTitle">添加 HTTP 上游</h2><button id="closeGatewayEditor" class="icon-button close" type="button" data-close="gatewayEditor" aria-label="关闭">×</button></div>
+      <div class="dialog-head"><h2 id="gatewayFormTitle">添加 HTTP 上游</h2><button id="closeGatewayEditor" class="icon-button close" type="button" data-close="gatewayEditor" aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button></div>
       <p id="gatewayConnectionEndpoint" class="hint" hidden></p>
+      <p id="gatewayBuiltinHint" class="hint" hidden></p>
       <label>标识<input id="gatewayID" required maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="devboard" autocomplete="off"></label>
       <label>上游 URL<input type="url" id="gatewayURL" required placeholder="http://127.0.0.1:3000/mcp" autocomplete="off"></label>
       <label id="gatewayAuthField" hidden>认证方式<select id="gatewayAuthMode">
@@ -88,7 +127,7 @@
   </dialog>
   <dialog id="gatewayClientDialog" aria-labelledby="gatewayClientTitle">
     <div class="dialog-content">
-      <div class="dialog-head"><h2 id="gatewayClientTitle">接入 MCP 网关</h2><button class="icon-button close" type="button" data-close="gatewayClientDialog" aria-label="关闭">×</button></div>
+      <div class="dialog-head"><h2 id="gatewayClientTitle">接入 MCP 网关</h2><button class="icon-button close" type="button" data-close="gatewayClientDialog" aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button></div>
       <label>客户端<select id="gatewayClient"><option>Pi</option><option>Codex</option><option>Cursor</option></select></label>
       <pre id="gatewayClientConfig" class="output code-block"></pre>
       <p class="hint">在客户端启动环境中提供 AirCat 的 <code>AGENTHUB_TOKEN</code>。</p>
@@ -98,7 +137,7 @@
   </dialog>
   <dialog id="authDialog" aria-labelledby="authTitle">
     <form id="authForm" class="dialog-content">
-      <div class="dialog-head"><h2 id="authTitle">管理令牌</h2><button class="icon-button close" type="button" data-close="authDialog" aria-label="关闭">×</button></div>
+      <div class="dialog-head"><h2 id="authTitle">管理令牌</h2><button class="icon-button close" type="button" data-close="authDialog" aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button></div>
       <p>用于管理上游连接，仅在当前页面使用。</p>
       <label>Bearer 令牌<input id="authToken" type="password" autocomplete="off" required></label>
       <div class="actions"><button class="button" type="button" data-close="authDialog">取消</button><button class="button primary" type="submit">连接</button></div>

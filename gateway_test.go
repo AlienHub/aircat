@@ -117,15 +117,11 @@ func TestGatewayHTTPFlow(t *testing.T) {
 	}
 	connect := func(path, token string) *mcp.ClientSession {
 		t.Helper()
-		endpoint := server.URL + path
-		s, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{
-			Endpoint: endpoint, HTTPClient: &http.Client{Transport: upstreamTransport{endpoint: endpoint, token: token}}, DisableStandaloneSSE: true,
-		}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { s.Close() })
-		return s
+		return dialGateway(t, ctx, server.URL+path, token, "")
+	}
+	connectNamed := func(path, token, clientName string) *mcp.ClientSession {
+		t.Helper()
+		return dialGateway(t, ctx, server.URL+path, token, clientName)
 	}
 	names := func(s *mcp.ClientSession) []string {
 		t.Helper()
@@ -142,6 +138,44 @@ func TestGatewayHTTPFlow(t *testing.T) {
 	client := connect("/mcp", "gateway-client")
 	if got := names(client); !slices.Equal(got, []string{"devboard__task_create", "devboard__task_get"}) {
 		t.Fatalf("tools visible to gateway client: %v", got)
+	}
+	catalogReq, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/mcp/connections/devboard/tools", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalogReq.Header.Set("Authorization", "Bearer admin")
+	catalogRes, err := http.DefaultClient.Do(catalogReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalogRes.Body.Close()
+	var catalog struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.NewDecoder(catalogRes.Body).Decode(&catalog); err != nil || catalogRes.StatusCode != http.StatusOK {
+		t.Fatalf("tool catalog: %d %v", catalogRes.StatusCode, err)
+	}
+	gotTools := make([]string, len(catalog.Tools))
+	for i, tool := range catalog.Tools {
+		gotTools[i] = tool.Name
+	}
+	if !slices.Equal(gotTools, []string{"task_create", "task_get"}) {
+		t.Fatalf("tool catalog: %v", gotTools)
+	}
+	missing, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/mcp/connections/missing/tools", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing.Header.Set("Authorization", "Bearer admin")
+	missingRes, err := http.DefaultClient.Do(missing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingRes.Body.Close()
+	if missingRes.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing tool catalog: %d", missingRes.StatusCode)
 	}
 	put("admin", http.StatusOK)
 	persisted, err := os.ReadFile(gateway.filename)
@@ -215,12 +249,87 @@ func TestGatewayHTTPFlow(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("completed tool call waited for session deletion: %v / %v", result, err)
 	}
+	readsBeforeGrant := reads.Load()
+	hide, err := http.NewRequestWithContext(ctx, http.MethodPut, server.URL+"/v1/mcp/connections/devboard/tools/task_get", strings.NewReader(`{"client":"cursor","enabled":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hide.Header.Set("Authorization", "Bearer admin")
+	hide.Header.Set("Content-Type", "application/json")
+	hideRes, err := http.DefaultClient.Do(hide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hideBody, _ := io.ReadAll(hideRes.Body)
+	hideRes.Body.Close()
+	if hideRes.StatusCode != http.StatusOK {
+		t.Fatalf("hide tool: %d %s", hideRes.StatusCode, hideBody)
+	}
+	cursor := connectNamed("/mcp", "gateway-client", "cursor")
+	if got := names(cursor); slices.Contains(got, "devboard__task_get") {
+		t.Fatalf("cursor still sees a hidden tool: %v", got)
+	}
+	call(cursor, "devboard__task_get", false)
+	if reads.Load() != readsBeforeGrant {
+		t.Fatal("hidden tool reached the upstream")
+	}
+	if got := names(client); !slices.Contains(got, "devboard__task_get") {
+		t.Fatalf("unnamed client lost a tool: %v", got)
+	}
+	closeUpstream, err := http.NewRequestWithContext(ctx, http.MethodPut, server.URL+"/v1/mcp/connections/devboard/access", strings.NewReader(`{"client":"codex","enabled":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeUpstream.Header.Set("Authorization", "Bearer admin")
+	closeUpstream.Header.Set("Content-Type", "application/json")
+	closeRes, err := http.DefaultClient.Do(closeUpstream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeRes.Body.Close()
+	if closeRes.StatusCode != http.StatusOK {
+		t.Fatalf("close upstream: %d", closeRes.StatusCode)
+	}
+	codex := connectNamed("/mcp", "gateway-client", "codex")
+	if got := names(codex); len(got) != 0 {
+		t.Fatalf("codex still sees a closed upstream: %v", got)
+	}
+	if got := names(client); !slices.Contains(got, "devboard__task_get") {
+		t.Fatalf("closing one client hid the tool from everyone: %v", got)
+	}
 	c.Enabled = false
 	put("admin", http.StatusOK)
 	call(client, "devboard__task_get", false)
 	if reads.Load() != 3+parallelClients || writes.Load() != 1 {
 		t.Fatal("unexpected number of forwarded calls")
 	}
+}
+
+type clientHeaderTransport struct {
+	base   http.RoundTripper
+	client string
+}
+
+func (t clientHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.client != "" {
+		req = req.Clone(req.Context())
+		req.Header.Set(gatewayClientHeader, t.client)
+	}
+	return t.base.RoundTrip(req)
+}
+
+func dialGateway(t *testing.T, ctx context.Context, endpoint, token, clientName string) *mcp.ClientSession {
+	t.Helper()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: endpoint, HTTPClient: &http.Client{Transport: clientHeaderTransport{
+			base: upstreamTransport{endpoint: endpoint, token: token}, client: clientName,
+		}}, DisableStandaloneSSE: true,
+	}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
 }
 
 func waitForGatewayDiscovery(t *testing.T, g *mcpGateway, id string) {

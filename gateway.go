@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -103,7 +105,16 @@ type mcpGateway struct {
 	calls     [50]gatewayCall
 	callCount int
 	callNext  int
+
+	visitorsMu sync.Mutex
+	visitors   map[string]time.Time
+
+	toolsFile     string
+	access        gatewayToolAccess
+	clientServers map[string]*mcp.Server
 }
+
+var errUpstreamMissing = errors.New("找不到上游连接")
 
 func openGateway(dataDir, token string) (*mcpGateway, error) {
 	filename, err := filepath.Abs(filepath.Join(dataDir, "mcp-gateway.json"))
@@ -136,6 +147,9 @@ func openGateway(dataDir, token string) (*mcpGateway, error) {
 		if b == nil || b.Connection.ID != id || validateGatewayConnection(b.Connection) != nil {
 			return nil, fmt.Errorf("invalid gateway connection %q", id)
 		}
+	}
+	if err := g.loadToolAccess(); err != nil {
+		return nil, err
 	}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	return g, nil
@@ -199,6 +213,24 @@ func (g *mcpGateway) start() {
 }
 
 func (g *mcpGateway) buildLocked() {
+	full := g.assembleServer(func(string, string) bool { return true })
+	servers := map[string]*mcp.Server{"": full}
+	for _, client := range gatewayClients {
+		entry := g.access.Clients[client]
+		if !entry.restricted() {
+			servers[client] = full
+			continue
+		}
+		client := client
+		servers[client] = g.assembleServer(func(id, name string) bool {
+			return g.toolExposed(client, id, name)
+		})
+	}
+	g.server = full
+	g.clientServers = servers
+}
+
+func (g *mcpGateway) assembleServer(allow func(upstream, name string) bool) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aircat-gateway", Version: "0.1.0"}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{
 			Tools: &mcp.ToolCapabilities{}, Prompts: &mcp.PromptCapabilities{}, Resources: &mcp.ResourceCapabilities{},
@@ -210,7 +242,7 @@ func (g *mcpGateway) buildLocked() {
 		}
 		features := binding.features
 		for _, original := range features.Tools {
-			if !gatewaySchemaOK(original) {
+			if !gatewaySchemaOK(original) || !allow(id, original.Name) {
 				continue
 			}
 			tool := *original
@@ -247,7 +279,13 @@ func (g *mcpGateway) buildLocked() {
 			}
 		}
 	}
-	g.server = srv
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			g.observeRequest(method, req)
+			return next(ctx, method, req)
+		}
+	})
+	return srv
 }
 
 func gatewayResourceURI(id, uri string) string {
@@ -324,10 +362,31 @@ func (g *mcpGateway) dial(ctx context.Context, c gatewayConnection, token string
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if code != 0 {
-		return nil, fmt.Errorf("上游 MCP 握手失败（HTTP %d）", code)
+	return nil, gatewayDialError(err, code)
+}
+
+func gatewayDialError(err error, code int32) error {
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return errors.New("上游拒绝了凭据")
 	}
-	return nil, errors.New("无法完成上游 MCP 握手，请检查地址和网络")
+	if code >= 300 {
+		return fmt.Errorf("上游返回了 HTTP %d，没有完成 MCP 握手", code)
+	}
+	if err == nil {
+		return errors.New("无法完成上游 MCP 握手，请检查地址和网络")
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return errors.New("上游没有在时限内响应")
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(strings.ToLower(err.Error()), "connection refused") {
+		return errors.New("这个地址上没有服务")
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(strings.ToLower(err.Error()), "eof") {
+		return errors.New("上游断开了连接，没有返回 MCP 响应")
+	}
+	return errors.New("无法完成上游 MCP 握手，请检查地址和网络")
 }
 
 func (g *mcpGateway) save(c gatewayConnection) error {

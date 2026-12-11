@@ -16,10 +16,10 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
 ```sh
 go build -o /tmp/aircat .
-/tmp/aircat serve -listen 127.0.0.1:8787 -data "$HOME/.local/share/aircat"
+/tmp/aircat serve -listen 127.0.0.1:18888 -data "$HOME/.local/share/aircat"
 ```
 
-浏览器打开 `http://127.0.0.1:8787/` 即可管理网关。桌面版还支持复制本机客户端令牌，以及为 Pi、Codex 和 Cursor 写入用户级 MCP 配置。
+浏览器打开 `http://127.0.0.1:18888/` 即可管理网关。桌面版还支持复制本机客户端令牌，以及为 Pi、Codex 和 Cursor 写入用户级 MCP 配置。
 
 ## 接入上游和客户端
 

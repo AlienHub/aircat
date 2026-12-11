@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 
-const localService = 'http://127.0.0.1:8787'
+const localService = 'http://127.0.0.1:18888'
 
 export default defineConfig({
   oxc: { jsx: { runtime: 'automatic' } },

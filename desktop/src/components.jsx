@@ -1,24 +1,49 @@
-import { useEffect, useId, useRef } from 'react'
-import * as Select from '@radix-ui/react-select'
+import { Button as BaseButton } from '@base-ui/react/button'
+import { Checkbox } from '@base-ui/react/checkbox'
+import { Dialog as BaseDialog } from '@base-ui/react/dialog'
+import { Input } from '@base-ui/react/input'
+import { Select } from '@base-ui/react/select'
+import { Toggle } from '@base-ui/react/toggle'
+import { ToggleGroup } from '@base-ui/react/toggle-group'
+import { Tooltip } from '@base-ui/react/tooltip'
 import { AlertCircle, Check, ChevronDown, KeyRound, LoaderCircle, X } from 'lucide-react'
 
-const buttonVariants = { outline: '', primary: ' primary' }
-
 export function Button({ variant = 'outline', className = '', type = 'button', ...props }) {
-  return <button type={type} className={`button${buttonVariants[variant]}${className ? ` ${className}` : ''}`} {...props} />
+  const variantClass = variant === 'primary' ? 'button primary' : variant === 'plain' ? '' : 'button'
+  const classes = [variantClass, className].filter(Boolean).join(' ')
+  return <BaseButton type={type} className={classes} {...props} />
 }
 
 export function IconButton({ label, className = '', ...props }) {
-  return <button type="button" className={`icon-button${className ? ` ${className}` : ''}`}
+  return <Button className={`icon-button${className ? ` ${className}` : ''}`}
     aria-label={label} title={label} {...props} />
 }
 
-export function TextField({ label, ...props }) {
-  return <label className="text-field">{label}<input {...props} /></label>
+export function TextField({ label, ref, ...props }) {
+  return <label className="text-field">{label}<Input ref={ref} {...props} /></label>
 }
 
-export function StatusTag({ children, attention = false }) {
-  return <span className={`status-tag${attention ? ' attention' : ''}`}>{children}</span>
+export function CheckField({ label, checked, onCheckedChange, disabled }) {
+  return <label className="check-field">
+    <Checkbox.Root className="check-box" checked={checked} onCheckedChange={onCheckedChange} disabled={disabled}>
+      <Checkbox.Indicator><Check size={12} /></Checkbox.Indicator>
+    </Checkbox.Root>
+    {label}
+  </label>
+}
+
+export function StatusTag({ children, attention = false, tone, tip }) {
+  const kind = tone || (attention ? 'warn' : '')
+  const className = `status-tag${kind ? ` ${kind}` : ''}`
+  if (!tip) return <span className={className}>{children}</span>
+  return <Tooltip.Root>
+    <Tooltip.Trigger className={className} type="button">{children}</Tooltip.Trigger>
+    <Tooltip.Portal>
+      <Tooltip.Positioner side="bottom" align="end" sideOffset={6}>
+        <Tooltip.Popup className="tooltip-popup">{tip}</Tooltip.Popup>
+      </Tooltip.Positioner>
+    </Tooltip.Portal>
+  </Tooltip.Root>
 }
 
 export function RequireConnection({ resource, reconnect, credentials }) {
@@ -26,11 +51,11 @@ export function RequireConnection({ resource, reconnect, credentials }) {
   if (resource.error.status === 401) {
     return <Status icon={KeyRound} title="需要访问令牌" action="输入令牌" onAction={credentials} />
   }
-  return <Status icon={AlertCircle} title="暂时无法加载" message={resource.error.message} action="重试" onAction={reconnect} />
+  return <Status icon={AlertCircle} title="暂时无法加载" message={resource.error.message} action="重试" onAction={reconnect} tone="danger" />
 }
 
-export function Status({ icon: Icon, title, message, action, onAction, busy }) {
-  return <div className="status" role="status">
+export function Status({ icon: Icon, title, message, action, onAction, busy, tone }) {
+  return <div className={`status${tone ? ` ${tone}` : ''}`} role="status">
     <Icon className={busy ? 'spinner' : ''} size={24} aria-hidden />
     <h2>{title}</h2>
     {message ? <p>{message}</p> : null}
@@ -39,52 +64,55 @@ export function Status({ icon: Icon, title, message, action, onAction, busy }) {
 }
 
 export function Dialog({ title, onClose, children }) {
-  const ref = useRef(null)
-  const label = useId()
-
-  useEffect(() => {
-    const dialog = ref.current
-    dialog.showModal()
-    return () => dialog.close()
-  }, [])
-
-  return <dialog ref={ref} aria-labelledby={label} onCancel={(event) => { event.preventDefault(); onClose() }}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="dialog-content">
-      <div className="dialog-title">
-        <h2 id={label}>{title}</h2>
-        <IconButton label="关闭" onClick={onClose}><X size={17} /></IconButton>
-      </div>
-      {children}
-    </div>
-  </dialog>
+  return <BaseDialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
+    <BaseDialog.Portal>
+      <BaseDialog.Backdrop className="dialog-backdrop" />
+      <BaseDialog.Popup className="dialog-popup">
+        <div className="dialog-content">
+          <div className="dialog-title">
+            <BaseDialog.Title>{title}</BaseDialog.Title>
+            <BaseDialog.Close className="icon-button" aria-label="关闭"><X size={17} /></BaseDialog.Close>
+          </div>
+          {children}
+        </div>
+      </BaseDialog.Popup>
+    </BaseDialog.Portal>
+  </BaseDialog.Root>
 }
 
 export function SelectField({ label, value, options, onValueChange, disabled, placeholder }) {
-  const id = useId()
-
-  return <div className="select-field">
-    <label htmlFor={id}>{label}</label>
-    <Select.Root value={value} onValueChange={onValueChange} disabled={disabled || !options.length}>
-      <Select.Trigger id={id} className="select-trigger">
+  return <Select.Root value={value} onValueChange={onValueChange} disabled={disabled || !options.length} items={options}>
+    <div className="select-field">
+      <Select.Label>{label}</Select.Label>
+      <Select.Trigger className="select-trigger">
         <Select.Value placeholder={placeholder} />
-        <Select.Icon asChild><ChevronDown size={15} /></Select.Icon>
+        <Select.Icon><ChevronDown size={15} /></Select.Icon>
       </Select.Trigger>
-      <Select.Content className="select-menu" position="popper" sideOffset={5}>
-        <Select.Viewport className="select-viewport">
-          {options.map((option) => <Select.Item key={option.value} value={option.value} className="select-option">
-            <Select.ItemText>{option.label}</Select.ItemText>
-            <Select.ItemIndicator asChild><Check size={15} /></Select.ItemIndicator>
-          </Select.Item>)}
-        </Select.Viewport>
-      </Select.Content>
-    </Select.Root>
-  </div>
+    </div>
+    <Select.Portal>
+      <Select.Positioner className="select-positioner" sideOffset={5} alignItemWithTrigger={false}>
+        <Select.Popup className="select-menu">
+          <Select.List className="select-viewport">
+            {options.map((option) => <Select.Item key={option.value} value={option.value} className="select-option">
+              <Select.ItemText>{option.label}</Select.ItemText>
+              <Select.ItemIndicator><Check size={15} /></Select.ItemIndicator>
+            </Select.Item>)}
+          </Select.List>
+        </Select.Popup>
+      </Select.Positioner>
+    </Select.Portal>
+  </Select.Root>
+}
+
+export function Segmented({ label, value, onValueChange, options }) {
+  return <ToggleGroup className="segmented" aria-label={label} value={[value]} onValueChange={(next) => { if (next[0]) onValueChange(next[0]) }}>
+    {options.map((option) => <Toggle key={option.value} value={option.value}>{option.label}</Toggle>)}
+  </ToggleGroup>
 }
 
 export function Results({ title, children, actions }) {
   return <section className="panel">
-    <header className="panel-heading"><h2>{title}</h2>{actions}</header>
+    {title || actions ? <header className="panel-heading">{title ? <h2>{title}</h2> : null}{actions}</header> : null}
     {children}
   </section>
 }

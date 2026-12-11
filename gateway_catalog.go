@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,19 +15,25 @@ import (
 )
 
 func (g *mcpGateway) current(ctx context.Context) *mcp.Server {
+	return g.serverFor(ctx, "")
+}
+
+func (g *mcpGateway) serverFor(ctx context.Context, client string) *mcp.Server {
 	g.mu.RLock()
-	server, warm, remaining := g.server, g.warm, time.Until(g.warmUntil)
+	warm, remaining := g.warm, time.Until(g.warmUntil)
 	g.mu.RUnlock()
-	if warm == nil || remaining <= 0 {
-		return server
-	}
-	select {
-	case <-warm:
-	case <-time.After(remaining):
-	case <-ctx.Done():
+	if warm != nil && remaining > 0 {
+		select {
+		case <-warm:
+		case <-time.After(remaining):
+		case <-ctx.Done():
+		}
 	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()
+	if server := g.clientServers[client]; server != nil {
+		return server
+	}
 	return g.server
 }
 
@@ -265,6 +272,86 @@ func (h hub) gatewayRefresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "checking"})
 }
 
+func clipText(value string, limit int) string {
+	value = strings.Join(strings.Fields(value), " ")
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit-1]) + "…"
+}
+
+type gatewayToolView struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Clients     map[string]bool `json:"clients"`
+}
+
+func (h hub) gatewayToolCatalog(w http.ResponseWriter, r *http.Request) {
+	g := h.gateway
+	g.mu.RLock()
+	binding := g.bindings[r.PathValue("id")]
+	if binding == nil {
+		g.mu.RUnlock()
+		writeError(w, http.StatusNotFound, "找不到上游连接")
+		return
+	}
+	tools := make([]gatewayToolView, 0, len(binding.features.Tools))
+	for _, tool := range binding.features.Tools {
+		if !gatewaySchemaOK(tool) || !gatewayToolName.MatchString(tool.Name) {
+			continue
+		}
+		tools = append(tools, gatewayToolView{
+			Name: tool.Name, Description: clipText(tool.Description, 280), Clients: g.toolClients(binding.Connection.ID, tool.Name),
+		})
+	}
+	issue := binding.issue
+	access := g.upstreamClients(binding.Connection.ID)
+	g.mu.RUnlock()
+	slices.SortFunc(tools, func(a, b gatewayToolView) int { return cmp.Compare(a.Name, b.Name) })
+	writeJSON(w, http.StatusOK, map[string]any{"tools": tools, "issue": issue, "access": access})
+}
+
+func (h hub) gatewaySetTool(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Client  string `json:"client"`
+		Enabled bool   `json:"enabled"`
+	}
+	if !readJSONRequest(w, r, &request) {
+		return
+	}
+	clients, err := h.gateway.setToolExposure(request.Client, r.PathValue("id"), r.PathValue("name"), request.Enabled)
+	if errors.Is(err, errUpstreamMissing) {
+		writeError(w, http.StatusNotFound, "找不到上游连接")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": r.PathValue("name"), "clients": clients})
+}
+
+func (h hub) gatewaySetAccess(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Client  string `json:"client"`
+		Enabled bool   `json:"enabled"`
+	}
+	if !readJSONRequest(w, r, &request) {
+		return
+	}
+	access, err := h.gateway.setUpstreamOpen(request.Client, r.PathValue("id"), request.Enabled)
+	if errors.Is(err, errUpstreamMissing) {
+		writeError(w, http.StatusNotFound, "找不到上游连接")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"access": access})
+}
+
 func usableGatewayTools(features gatewayFeatures) int {
 	count := 0
 	for _, tool := range features.Tools {
@@ -329,7 +416,7 @@ func (h hub) gatewayState(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(connections, func(a, b connectionView) int { return cmp.Compare(a.ID, b.ID) })
 	calls, stats := g.callSnapshot()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"connections": connections, "calls": calls, "stats": stats, "has_client_token": g.token != "",
-		"public_url": h.publicURL, "supports_keychain": h.canEditUpstreamKeys(r),
+		"connections": connections, "calls": calls, "stats": stats, "clients": g.clientSnapshot(), "has_client_token": g.token != "",
+		"public_url": h.publicURL, "supports_keychain": h.canEditUpstreamKeys(r), "builtins": builtinUpstreams,
 	})
 }

@@ -5,7 +5,7 @@ import (
 	"net/http"
 )
 
-//go:embed web/index.html web/theme.css web/styles.css web/app.js
+//go:embed web/index.html web/theme.css web/styles.css web/app.js web/logo.png
 var webAssets embed.FS
 
 func (h hub) registerWeb(mux *http.ServeMux) {
@@ -16,7 +16,7 @@ func (h hub) registerWeb(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
-		if name != "theme.css" && name != "styles.css" && name != "app.js" {
+		if name != "theme.css" && name != "styles.css" && name != "app.js" && name != "logo.png" {
 			http.NotFound(w, r)
 			return
 		}

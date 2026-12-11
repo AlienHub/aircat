@@ -1,7 +1,7 @@
 mod client_setup;
 mod service;
 
-use client_setup::{AgentClient, ConfiguredClient};
+use client_setup::{client_statuses, AgentClient, ClientSetupStatus, ConfiguredClient};
 
 use reqwest::{Method, Response};
 use serde::Serialize;
@@ -49,12 +49,20 @@ fn allowed(method: &Method, path: &str) -> bool {
         return false;
     };
     match *method {
-        Method::GET => matches!(parts.as_slice(), ["healthz"] | ["v1", "mcp", "gateway"]),
+        Method::GET => matches!(
+            parts.as_slice(),
+            ["healthz"] | ["v1", "mcp", "gateway"] | ["v1", "mcp", "connections", _, "tools"]
+        ),
         Method::POST => matches!(
             parts.as_slice(),
             ["v1", "mcp", "probe"] | ["v1", "mcp", "refresh"]
         ),
-        Method::PUT => matches!(parts.as_slice(), ["v1", "mcp", "connections", _]),
+        Method::PUT => matches!(
+            parts.as_slice(),
+            ["v1", "mcp", "connections", _]
+                | ["v1", "mcp", "connections", _, "access"]
+                | ["v1", "mcp", "connections", _, "tools", _]
+        ),
         _ => false,
     }
 }
@@ -176,6 +184,54 @@ async fn configure_gateway_client(
     .map_err(|_| "无法写入客户端配置。")?
 }
 
+#[tauri::command]
+async fn gateway_client_status(
+    app: AppHandle,
+    service: State<'_, LocalService>,
+) -> Result<Vec<ClientSetupStatus>, String> {
+    let connection = service.connect().await?;
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|_| "无法读取本机用户目录。")?;
+    let endpoint = format!("{}/mcp", connection.address);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || client_statuses(&home, &endpoint))
+            .await
+            .map_err(|_| "无法读取客户端配置。")?,
+    )
+}
+
+fn present(app: &AppHandle) {
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn configure_tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    let menu = Menu::with_items(
+        app,
+        &[
+            &MenuItem::with_id(app, "show", "打开 AirCat", true, None::<&str>)?,
+            &MenuItem::with_id(app, "web", "在浏览器中打开", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, Some("退出"))?,
+        ],
+    )?;
+    tauri::tray::TrayIconBuilder::with_id("menu-bar")
+        .menu(&menu)
+        .tooltip("AirCat")
+        .icon(tauri::include_image!("icons/tray-template.png"))
+        .icon_as_template(true)
+        .show_menu_on_left_click(true)
+        .build(app)?;
+    Ok(())
+}
+
 fn configure_menu(app: &AppHandle) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, SubmenuBuilder};
     let aircat = SubmenuBuilder::new(app, "AirCat")
@@ -222,9 +278,37 @@ pub fn run() {
         .setup(|app| {
             app.manage(LocalService::new(app.handle())?);
             configure_menu(app.handle())?;
+            configure_tray(app.handle())?;
+            let login_item = std::env::args().any(|arg| arg == "--login-item");
+            if login_item {
+                let _ = app
+                    .handle()
+                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else {
+                present(app.handle());
+            }
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let service = handle.state::<LocalService>();
+                if let Err(error) = service.connect().await {
+                    if login_item {
+                        handle.dialog().message(error).title("AirCat").show(|_| {});
+                    }
+                }
+            });
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                let _ = window
+                    .app_handle()
+                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+        })
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => present(app),
             action @ ("web" | "copy-mcp") => {
                 let app = app.clone();
                 let open_in_browser = action == "web";
@@ -270,13 +354,18 @@ pub fn run() {
             gateway_request,
             copy_text,
             copy_client_token,
-            configure_gateway_client
+            configure_gateway_client,
+            gateway_client_status
         ])
         .build(tauri::generate_context!())
         .expect("Unable to initialize AirCat");
     application.run(|app, event| {
-        if matches!(event, tauri::RunEvent::Exit) {
-            app.state::<LocalService>().stop();
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } = event
+        {
+            present(app);
         }
     });
 }

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { KeyRound, Network, SunMoon } from 'lucide-react'
+import { KeyRound, Monitor, Moon, Sun } from 'lucide-react'
+import logo from '../../web/logo.png'
 import { desktop, makeClient, serviceAddress, useResource } from './api.js'
 import { Gateway } from './Gateway.jsx'
+import { Tooltip } from '@base-ui/react/tooltip'
 import { Button, Dialog, IconButton, TextField } from './components.jsx'
 import './styles.css'
 
@@ -10,18 +12,29 @@ function App() {
   const [token, setToken] = useState('')
   const [showCredentials, setShowCredentials] = useState(false)
   const [toast, setToast] = useState(null)
-  const [theme, setTheme] = useState(() => localStorage.getItem('aircat-appearance') || 'system')
+  const [theme, setTheme] = useState(readAppearance)
   const request = useMemo(() => makeClient(token), [token])
   const health = useResource(request, '/healthz', 0)
   const notify = useCallback((message, error = false) => setToast({ message, error }), [])
   const credentials = () => setShowCredentials(true)
-  const serviceStatus = health.data ? '本机服务已连接' : health.error ? '本机服务不可用' : '正在连接本机服务…'
+  const serviceStatus = health.data ? '已连接' : health.error ? '未连接' : '连接中'
+  const serviceState = health.data ? ' online' : health.error ? ' offline' : ''
   const drag = desktop || undefined
   const hasTrafficLights = desktop && navigator.userAgent.includes('Macintosh')
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
+  useLayoutEffect(() => {
+    const icon = document.querySelector('link[rel="icon"]') || document.head.appendChild(document.createElement('link'))
+    icon.rel = 'icon'
+    icon.href = logo
+    const media = matchMedia('(prefers-color-scheme: dark)')
+    const apply = () => {
+      document.documentElement.dataset.theme = theme === 'system' ? (media.matches ? 'dark' : 'light') : theme
+      document.documentElement.dataset.appearance = theme
+    }
+    apply()
     localStorage.setItem('aircat-appearance', theme)
+    media.addEventListener('change', apply)
+    return () => media.removeEventListener('change', apply)
   }, [theme])
 
   useEffect(() => {
@@ -30,16 +43,15 @@ function App() {
     return () => clearTimeout(timer)
   }, [toast])
 
-  return <div className={`app-shell${desktop ? ' desktop' : ''}${hasTrafficLights ? ' traffic-lights' : ''}`}>
+  return <Tooltip.Provider delay={300}><div className={`app-shell${desktop ? ' desktop' : ''}${hasTrafficLights ? ' traffic-lights' : ''}`}>
     <header className="window-strip" data-tauri-drag-region={drag}>
-      <div className="brand" data-tauri-drag-region={drag}><Network size={18} aria-hidden /><span data-tauri-drag-region={drag}>AirCat</span></div>
+      <div className="brand" data-tauri-drag-region={drag}><img className="brand-mark" src={logo} alt="" width="18" height="18" /><span data-tauri-drag-region={drag}>AirCat</span></div>
       <div className="window-actions">
-        <span className="service-status" role="status"><i className={`status-dot${health.data ? ' online' : ''}`} aria-hidden />{serviceStatus}</span>
+        <span className={`service-status${serviceState}`} role="status"><i className={`status-dot${serviceState}`} aria-hidden /><span>{serviceStatus}</span></span>
         <IconButton label="管理令牌" onClick={credentials}><KeyRound size={16} /></IconButton>
-        <IconButton label="切换外观" onClick={() => setTheme((current) => {
-          const dark = current === 'dark' || current === 'system' && matchMedia('(prefers-color-scheme: dark)').matches
-          return dark ? 'light' : 'dark'
-        })}><SunMoon size={16} /></IconButton>
+        <IconButton label={appearanceLabel[theme]} onClick={() => setTheme(nextAppearance[theme])}>
+          {theme === 'light' ? <Sun size={16} /> : theme === 'dark' ? <Moon size={16} /> : <Monitor size={16} />}
+        </IconButton>
       </div>
     </header>
     <main className="workspace">
@@ -50,7 +62,7 @@ function App() {
       setShowCredentials(false)
     }} /> : null}
     {toast ? <div className="toast" role={toast.error ? 'alert' : 'status'}>{toast.message}</div> : null}
-  </div>
+  </div></Tooltip.Provider>
 }
 
 function CredentialsDialog({ close, onConnect, hasOverride }) {
@@ -68,6 +80,14 @@ function CredentialsDialog({ close, onConnect, hasOverride }) {
       </div>
     </form>
   </Dialog>
+}
+
+const appearanceLabel = { system: '外观：跟随系统', light: '外观：浅色', dark: '外观：深色' }
+const nextAppearance = { system: 'light', light: 'dark', dark: 'system' }
+
+function readAppearance() {
+  const saved = localStorage.getItem('aircat-appearance')
+  return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system'
 }
 
 createRoot(document.getElementById('root')).render(<App />)

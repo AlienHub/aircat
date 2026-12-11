@@ -49,28 +49,36 @@ SOFTWARE.
   --orange-10: #ef5f00;
   --orange-11: #cc4e00;
   --orange-12: #582d1d;
-  --background: var(--gray-2);
-  --panel: var(--gray-1);
-  --field: var(--gray-1);
-  --ink: var(--gray-12);
-  --muted: var(--gray-11);
-  --line: var(--gray-6);
-  --control-line: var(--gray-9);
-  --subtle: var(--gray-3);
-  --hover: var(--gray-4);
+  --background: #fcfcfc;
+  --panel: #ffffff;
+  --field: #ffffff;
+  --ink: #1c1d20;
+  --muted: #72747a;
+  --line: #e6e6e8;
+  --control-line: #e6e6e8;
+  --subtle: #f4f4f5;
+  --hover: #f0f0f2;
+  --track: #f3f3f4;
+  --fill: #414246;
+  --fill-text: #ffffff;
   --accent: var(--orange-11);
   --accent-text: var(--orange-12);
   --accent-fill: var(--orange-9);
   --accent-hover: var(--orange-10);
-  --accent-foreground: #202020;
+  --accent-foreground: #1c1d20;
   --selected: var(--orange-3);
   --selected-hover: var(--orange-4);
-  --radius-control: 7px;
-  --radius-panel: 10px;
-  --radius-dialog: 12px;
-  --control-height: 34px;
-  --shadow-menu: 0 8px 24px #0003;
-  --shadow-dialog: 0 14px 42px #0004;
+  --danger: #b42318;
+  --danger-bg: #fdecec;
+  --radius-control: 9px;
+  --radius-panel: 14px;
+  --radius-dialog: 16px;
+  --control-height: 32px;
+  --ok: #1f7a4d;
+  --ok-text: #14663d;
+  --ok-bg: #e5f5ec;
+  --shadow-menu: 0 8px 24px #1c1d2014;
+  --shadow-dialog: 0 16px 40px #1c1d201a;
 }
 
 :root[data-theme="dark"] {
@@ -99,9 +107,27 @@ SOFTWARE.
   --orange-10: #ff801f;
   --orange-11: #ffa057;
   --orange-12: #ffe0c2;
-  --background: var(--gray-1);
-  --panel: var(--gray-2);
+  --background: #141416;
+  --panel: #1c1c1f;
+  --field: #1c1c1f;
+  --ink: #f4f4f5;
+  --muted: #a1a3aa;
+  --line: #2e2e33;
+  --control-line: #2e2e33;
+  --subtle: #26262a;
+  --hover: #2c2c31;
+  --track: #26262a;
+  --fill: #ececee;
+  --fill-text: #1c1d20;
   --accent-text: var(--orange-11);
+  --accent-foreground: #1c1d20;
+  --danger: #ffb4ae;
+  --danger-bg: #3a1c1a;
+  --ok: #8fceab;
+  --ok-text: #b7e7cd;
+  --ok-bg: #173024;
+  --shadow-menu: 0 10px 28px #00000066;
+  --shadow-dialog: 0 18px 44px #00000080;
 }
 
 .button, .icon-button {
@@ -116,10 +142,12 @@ SOFTWARE.
   color: var(--ink);
   background: var(--panel);
   font-size: 13px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .button:hover:not(:disabled), .icon-button:hover:not(:disabled) { background: var(--subtle); }
-.button.primary { font-weight: 610; color: var(--accent-foreground); border-color: var(--accent-fill); background: var(--accent-fill); }
-.button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.button:active:not(:disabled), .icon-button:active:not(:disabled) { background: var(--hover); }
+.button.primary { font-weight: 600; color: var(--accent-foreground); border-color: var(--accent-fill); background: var(--accent-fill); }
+.button.primary:hover:not(:disabled), .button.primary:active:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 .icon-button { width: var(--control-height); padding: 0; color: var(--muted); border-color: transparent; background: transparent; }

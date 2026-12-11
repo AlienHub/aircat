@@ -3,22 +3,20 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
-    io::{BufRead, BufReader, ErrorKind, Read, Write},
+    io::ErrorKind,
     net::SocketAddr,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
+    process::Command,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
-const LISTEN: &str = "127.0.0.1:8787";
+// Desktop and the CLI both bind this port so client configs stay put.
+const LISTEN: &str = "127.0.0.1:18888";
 const LOG_HINT: &str = "请在「AirCat」菜单打开数据目录，查看 desktop-service.log。";
 
 #[derive(Clone)]
@@ -28,23 +26,38 @@ pub struct Connection {
     pub client: String,
 }
 
-enum StartupFailure {
-    PortInUse,
-    Other(String),
-}
-
-impl From<String> for StartupFailure {
-    fn from(message: String) -> Self {
-        Self::Other(message)
-    }
-}
-
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "PascalCase")]
 struct ServiceConfig {
     label: String,
     program_arguments: Vec<String>,
     environment_variables: HashMap<String, String>,
+    #[serde(skip_serializing_if = "skip_false")]
+    run_at_load: bool,
+    #[serde(skip_serializing_if = "skip_false")]
+    keep_alive: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    working_directory: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    standard_out_path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    standard_error_path: String,
+}
+
+fn skip_false(value: &bool) -> bool {
+    !*value
+}
+
+enum PortOwner {
+    Free,
+    DesktopHelper,
+    LaunchAgent,
+    Other,
+}
+
+struct AgentPlan {
+    config: ServiceConfig,
+    reload: bool,
 }
 
 pub struct LocalService {
@@ -54,8 +67,7 @@ pub struct LocalService {
     executable: PathBuf,
     default_listener: SocketAddr,
     connection: AsyncMutex<Option<Connection>>,
-    child: Mutex<Option<Child>>,
-    stopping: AtomicBool,
+    aligned: AtomicBool,
 }
 
 impl LocalService {
@@ -83,188 +95,95 @@ impl LocalService {
             executable,
             default_listener,
             connection: AsyncMutex::new(None),
-            child: Mutex::new(None),
-            stopping: AtomicBool::new(false),
+            aligned: AtomicBool::new(false),
         })
     }
 
     pub async fn connect(&self) -> Result<Connection, String> {
         let mut connection = self.connection.lock().await;
-        let helper_exited = {
-            let mut child = self.child.lock().map_err(|_| "无法连接本机服务。")?;
-            if child
-                .as_mut()
-                .is_some_and(|process| process.try_wait().ok().flatten().is_some())
-            {
-                *child = None;
-                true
-            } else {
-                false
-            }
+        let credentials = if let Some(credentials) = connection.as_ref() {
+            credentials.clone()
+        } else {
+            let credentials = self.start().await?;
+            *connection = Some(credentials.clone());
+            credentials
         };
-        if helper_exited {
-            *connection = None;
-        }
-        if let Some(credentials) = connection.as_ref() {
-            return Ok(credentials.clone());
-        }
-        let credentials = self.start().await?;
-        *connection = Some(credentials.clone());
+        drop(connection);
+        self.align_clients(&credentials).await;
         Ok(credentials)
     }
 
+    async fn align_clients(&self, credentials: &Connection) {
+        if credentials.client.is_empty() || self.aligned.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let home = self.home.clone();
+        let endpoint = format!("{}/mcp", credentials.address);
+        let token = credentials.client.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            crate::client_setup::align_configured_clients(&home, &endpoint, &token)
+        })
+        .await;
+    }
+
     async fn start(&self) -> Result<Connection, String> {
-        if self.stopping.load(Ordering::Relaxed) {
-            return Err("AirCat 正在退出。".into());
-        }
-        let data = self.support.join("data");
-        let launch_agent = self
-            .home
-            .join("Library/LaunchAgents/com.aircat.local.plist");
-        let data_path = data.clone();
-        let legacy =
-            tauri::async_runtime::spawn_blocking(move || legacy_config(&launch_agent, &data_path))
-                .await
-                .map_err(|_| "无法读取本机服务配置。")??;
+        self.start_agent()
+            .await
+            .map_err(|message| match message.contains("desktop-service.log") {
+                true => message,
+                false => format!("{message}{LOG_HINT}"),
+            })
+    }
 
-        if self.online(self.default_listener).await {
-            let verified = legacy.is_some()
-                && tauri::async_runtime::spawn_blocking(existing_listener)
-                    .await
-                    .unwrap_or(false);
-            let config = if verified {
-                legacy.unwrap_or_default()
-            } else {
-                ServiceConfig::default()
-            };
-            return Ok(connection(self.default_listener, &config));
+    async fn start_agent(&self) -> Result<Connection, String> {
+        let listen = self.default_listener;
+        let port = listen.port();
+        let owner = tauri::async_runtime::spawn_blocking(move || classify_port(port))
+            .await
+            .map_err(|_| "无法检查网关端口。")?;
+        if matches!(owner, PortOwner::Other) {
+            return Err(format!("AirCat 的固定端口 {port} 已被占用。"));
         }
 
+        let home = self.home.clone();
         let support = self.support.clone();
         let executable = self.executable.clone();
-        let data_path = data.clone();
-        let (log, environment) = tauri::async_runtime::spawn_blocking(move || {
-            prepare_helper(&support, &data_path, &executable, legacy)
+        let plan = tauri::async_runtime::spawn_blocking(move || {
+            prepare_agent(&home, &support, &executable, listen, owner)
         })
         .await
         .map_err(|_| "无法初始化 AirCat 本机服务。")??;
-
-        let port = preferred_port(&self.support).unwrap_or(self.default_listener.port());
-        let preferred = SocketAddr::new(self.default_listener.ip(), port);
-        let actual = match self
-            .launch_helper(preferred, &data, &environment, &log)
-            .await
-        {
-            Ok(actual) => Ok(actual),
-            Err(StartupFailure::PortInUse) => {
-                let fallback = SocketAddr::new(preferred.ip(), 0);
-                self.launch_helper(fallback, &data, &environment, &log)
-                    .await
-            }
-            Err(failure) => Err(failure),
+        if !plan.reload && self.ready(listen).await {
+            return Ok(connection(listen, &plan.config));
         }
-        .map_err(|failure| match failure {
-            StartupFailure::PortInUse => format!("AirCat 找不到可用的本机端口。{LOG_HINT}"),
-            StartupFailure::Other(message) => format!("{message}{LOG_HINT}"),
-        })?;
 
-        if actual.port() != self.default_listener.port() {
-            if let Err(error) = remember_port(&self.support, actual.port()) {
-                let _ = writeln!(&log, "could not remember AirCat desktop port: {error}");
+        let plist = self
+            .home
+            .join("Library/LaunchAgents/com.aircat.local.plist");
+        let reloaded = plan.reload;
+        tauri::async_runtime::spawn_blocking(move || {
+            if reloaded {
+                bootout_agent();
+                release_desktop_helper(port);
+                wait_until_free(port)?;
             }
-        }
-        Ok(connection(actual, &environment))
-    }
-
-    async fn launch_helper(
-        &self,
-        listen: SocketAddr,
-        data: &Path,
-        environment: &ServiceConfig,
-        log: &File,
-    ) -> Result<SocketAddr, StartupFailure> {
-        let stdout = {
-            let mut child = self
-                .child
-                .lock()
-                .map_err(|_| "无法启动本机服务。".to_owned())?;
-            if self.stopping.load(Ordering::Relaxed) {
-                return Err("AirCat 正在退出。".to_owned().into());
-            }
-            let mut process = Command::new(&self.executable)
-                .args([
-                    "serve",
-                    "-desktop-ready",
-                    "-listen",
-                    &listen.to_string(),
-                    "-data",
-                ])
-                .arg(data)
-                .envs(&environment.environment_variables)
-                .current_dir(&self.support)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(
-                    log.try_clone()
-                        .map_err(|_| "无法创建服务日志。".to_owned())?,
-                )
-                .spawn()
-                .map_err(|error| format!("无法运行内置的 AirCat 核心服务（{error}）。"))?;
-            let stdout = process.stdout.take().expect("the helper's stdout is piped");
-            *child = Some(process);
-            stdout
-        };
-
-        // The child reports the bound address through its own stdout pipe.
-        let signal = tauri::async_runtime::spawn_blocking(move || {
-            let mut line = String::new();
-            BufReader::new(stdout).take(128).read_line(&mut line)?;
-            Ok::<_, std::io::Error>(line)
-        });
-        let failure = match tokio::time::timeout(Duration::from_secs(15), signal).await {
-            Ok(Ok(Ok(line))) if line.trim() == "aircat-port-in-use" => StartupFailure::PortInUse,
-            Ok(Ok(Ok(line))) if line.starts_with("aircat-ready ") => {
-                if let Some(actual) = line
-                    .trim()
-                    .strip_prefix("aircat-ready ")
-                    .and_then(|value| value.parse::<SocketAddr>().ok())
-                    .filter(|actual| {
-                        actual.ip() == listen.ip()
-                            && actual.port() != 0
-                            && (listen.port() == 0 || actual.port() == listen.port())
-                    })
-                {
-                    if self.healthy(actual).await && self.helper_is_running() {
-                        return Ok(actual);
-                    }
-                }
-                "AirCat 核心已开始监听，但健康检查未通过。"
-                    .to_owned()
-                    .into()
-            }
-            Err(_) => "等待 AirCat 核心启动超时。".to_owned().into(),
-            _ => match self.helper_exit() {
-                Some(status) => format!("AirCat 核心在启动时退出（{status}）。").into(),
-                None => "AirCat 核心未报告启动结果。".to_owned().into(),
-            },
-        };
-        self.stop_helper();
-        Err(failure)
-    }
-
-    fn helper_is_running(&self) -> bool {
-        self.child.lock().is_ok_and(|mut child| {
-            child
-                .as_mut()
-                .is_some_and(|process| matches!(process.try_wait(), Ok(None)))
+            bootstrap_agent(&plist)
         })
+        .await
+        .map_err(|_| "无法启动 AirCat 本机服务。")??;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while tokio::time::Instant::now() < deadline {
+            if self.ready(listen).await {
+                return Ok(connection(listen, &plan.config));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let _ = tauri::async_runtime::spawn_blocking(bootout_agent).await;
+        Err("等待 AirCat 核心启动超时。".into())
     }
 
-    fn helper_exit(&self) -> Option<std::process::ExitStatus> {
-        self.child.lock().ok()?.as_mut()?.try_wait().ok().flatten()
-    }
-
-    async fn online(&self, address: SocketAddr) -> bool {
+    async fn ready(&self, address: SocketAddr) -> bool {
         if !self.healthy(address).await {
             return false;
         }
@@ -279,13 +198,7 @@ impl LocalService {
         };
         page.status().is_success()
             && page.text().await.is_ok_and(|text| {
-                [
-                    "<title>AirCat</title>",
-                    "id=\"authForm\"",
-                    "id=\"packageList\"",
-                ]
-                .iter()
-                .all(|marker| text.contains(marker))
+                text.contains("<title>AirCat</title>") && text.contains("id=\"authForm\"")
             })
     }
 
@@ -304,20 +217,6 @@ impl LocalService {
                 .json::<serde_json::Value>()
                 .await
                 .is_ok_and(|body| body["status"] == "ok")
-    }
-
-    fn stop_helper(&self) {
-        if let Ok(mut child) = self.child.lock() {
-            if let Some(mut process) = child.take() {
-                let _ = process.kill();
-                let _ = process.wait();
-            }
-        }
-    }
-
-    pub fn stop(&self) {
-        self.stopping.store(true, Ordering::Relaxed);
-        self.stop_helper();
     }
 }
 
@@ -360,36 +259,160 @@ fn read_config(path: &Path) -> Result<Option<ServiceConfig>, String> {
         .map_err(|_| "AirCat 私有配置文件格式不正确。".into())
 }
 
-fn legacy_config(path: &Path, data: &Path) -> Result<Option<ServiceConfig>, String> {
-    let Some(config) = read_config(path)? else {
-        return Ok(None);
-    };
-    let args = &config.program_arguments;
-    let matches = |flag, value: &str| {
-        args.windows(2)
-            .any(|pair| pair[0] == flag && pair[1] == value)
-    };
-    if config.label == "com.aircat.local"
-        && matches("-listen", LISTEN)
-        && matches("-data", &data.to_string_lossy())
-    {
-        Ok(Some(config))
-    } else {
-        Ok(None)
+fn valid_tokens(config: &ServiceConfig) -> bool {
+    let env = &config.environment_variables;
+    match (
+        env.get("AGENTHUB_ADMIN_TOKEN"),
+        env.get("AGENTHUB_MCP_TOKEN"),
+    ) {
+        (Some(admin), Some(client)) => !admin.is_empty() && !client.is_empty() && admin != client,
+        _ => false,
     }
 }
 
-fn existing_listener() -> bool {
-    let Ok(status) = Command::new("/bin/launchctl")
+fn resolve_tokens(agent: &Path, desktop: &Path) -> Result<HashMap<String, String>, String> {
+    for path in [agent, desktop] {
+        if let Some(config) = read_config(path)?.filter(valid_tokens) {
+            return Ok(config.environment_variables);
+        }
+    }
+    if read_config(desktop)?.is_none() {
+        return Ok(desktop_config(desktop)?.environment_variables);
+    }
+    let secret = || format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    Ok(HashMap::from([
+        ("AGENTHUB_ADMIN_TOKEN".into(), secret()),
+        ("AGENTHUB_MCP_TOKEN".into(), secret()),
+    ]))
+}
+
+fn agent_config(
+    executable: &Path,
+    data: &Path,
+    work: &Path,
+    log: &Path,
+    listen: SocketAddr,
+    environment_variables: HashMap<String, String>,
+) -> ServiceConfig {
+    ServiceConfig {
+        label: "com.aircat.local".into(),
+        program_arguments: vec![
+            executable.to_string_lossy().into_owned(),
+            "serve".into(),
+            "-listen".into(),
+            listen.to_string(),
+            "-data".into(),
+            data.to_string_lossy().into_owned(),
+        ],
+        environment_variables,
+        run_at_load: true,
+        keep_alive: true,
+        working_directory: work.to_string_lossy().into_owned(),
+        standard_out_path: log.to_string_lossy().into_owned(),
+        standard_error_path: log.to_string_lossy().into_owned(),
+    }
+}
+
+fn app_bundle(executable: &Path) -> Option<&Path> {
+    executable
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|ext| ext == "app"))
+}
+
+fn install_login_item(home: &Path, executable: &Path) -> Result<(), String> {
+    let Some(bundle) = app_bundle(executable) else {
+        return Ok(());
+    };
+    let config = ServiceConfig {
+        label: "com.aircat.desktop".into(),
+        program_arguments: vec![
+            "/usr/bin/open".into(),
+            "-g".into(),
+            "-a".into(),
+            bundle.to_string_lossy().into_owned(),
+            "--args".into(),
+            "--login-item".into(),
+        ],
+        run_at_load: true,
+        ..ServiceConfig::default()
+    };
+    let path = home.join("Library/LaunchAgents/com.aircat.desktop.plist");
+    if read_config(&path)?.as_ref() == Some(&config) {
+        return Ok(());
+    }
+    write_private_plist(&path, &config)
+}
+
+fn prepare_agent(
+    home: &Path,
+    support: &Path,
+    executable: &Path,
+    listen: SocketAddr,
+    owner: PortOwner,
+) -> Result<AgentPlan, String> {
+    if !executable.is_file() {
+        return Err("AirCat.app 中缺少内置服务程序。".into());
+    }
+    let data = support.join("data");
+    std::fs::create_dir_all(&data).map_err(|_| "无法创建 AirCat 数据目录。")?;
+    std::fs::create_dir_all(home.join("Library/LaunchAgents"))
+        .map_err(|_| "无法创建 LaunchAgents 目录。")?;
+    let log = support.join("desktop-service.log");
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&log)
+        .map_err(|_| "无法打开 AirCat 服务日志。")?;
+    let plist = home.join("Library/LaunchAgents/com.aircat.local.plist");
+    let tokens = resolve_tokens(&plist, &support.join("desktop-service.plist"))?;
+    let desired = agent_config(executable, &data, support, &log, listen, tokens);
+    let changed = read_config(&plist)?.as_ref() != Some(&desired);
+    if changed {
+        write_private_plist(&plist, &desired)?;
+    }
+    install_login_item(home, executable)?;
+    Ok(AgentPlan {
+        config: desired,
+        reload: changed || matches!(owner, PortOwner::DesktopHelper),
+    })
+}
+
+fn write_private_plist(path: &Path, config: &ServiceConfig) -> Result<(), String> {
+    let dir = path.parent().ok_or("无法写入开机启动配置。")?;
+    std::fs::create_dir_all(dir).map_err(|_| "无法创建 LaunchAgents 目录。")?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| "无法写入开机启动配置。")?;
+    plist::to_writer_xml(temp.as_file_mut(), config).map_err(|_| "无法写入开机启动配置。")?;
+    temp.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o600))
+        .map_err(|_| "无法写入开机启动配置。")?;
+    temp.persist(path).map_err(|_| "无法写入开机启动配置。")?;
+    Ok(())
+}
+
+fn classify_port(port: u16) -> PortOwner {
+    let Some(pid) = listener_pid(port) else {
+        return PortOwner::Free;
+    };
+    if is_desktop_helper(pid) {
+        return PortOwner::DesktopHelper;
+    }
+    if launchd_pid() == Some(pid) {
+        return PortOwner::LaunchAgent;
+    }
+    PortOwner::Other
+}
+
+fn launchd_pid() -> Option<u32> {
+    let output = Command::new("/bin/launchctl")
         .args(["list", "com.aircat.local"])
         .output()
-    else {
-        return false;
-    };
-    if !status.status.success() {
-        return false;
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-    String::from_utf8_lossy(&status.stdout)
+    String::from_utf8_lossy(&output.stdout)
         .lines()
         .find_map(|line| {
             let value = line
@@ -404,22 +427,67 @@ fn existing_listener() -> bool {
                 .parse::<u32>()
                 .ok()
         })
-        .is_some_and(owns_listener)
 }
 
-fn owns_listener(pid: u32) -> bool {
-    let pid = pid.to_string();
-    let filter = format!("-iTCP@{LISTEN}");
-    let Ok(status) = Command::new("/usr/sbin/lsof")
-        .args(["-n", "-P", "-a", "-p", &pid, &filter, "-sTCP:LISTEN", "-t"])
+fn bootout_agent() {
+    let target = format!("gui/{}/com.aircat.local", unsafe { libc::getuid() });
+    let _ = Command::new("/bin/launchctl")
+        .args(["bootout", &target])
+        .output();
+}
+
+fn wait_until_free(port: u16) -> Result<(), String> {
+    for _ in 0..50 {
+        if listener_pid(port).is_none() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("AirCat 的固定端口 {port} 已被占用。"))
+}
+
+fn bootstrap_agent(plist: &Path) -> Result<(), String> {
+    let uid = unsafe { libc::getuid() };
+    let domain = format!("gui/{uid}");
+    let output = Command::new("/bin/launchctl")
+        .args(["bootstrap", &domain, &plist.to_string_lossy()])
         .output()
-    else {
-        return false;
-    };
-    status.status.success()
-        && String::from_utf8_lossy(&status.stdout)
-            .split_whitespace()
-            .any(|value| value == pid)
+        .map_err(|_| "无法调用 launchctl。")?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(&output.stderr);
+    let already =
+        output.status.code() == Some(5) || detail.to_ascii_lowercase().contains("already");
+    if !already {
+        return Err(format!(
+            "无法注册开机启动的网关服务（{}）。",
+            launchctl_detail(&detail)
+        ));
+    }
+    let target = format!("{domain}/com.aircat.local");
+    let kick = Command::new("/bin/launchctl")
+        .args(["kickstart", "-k", &target])
+        .output()
+        .map_err(|_| "无法调用 launchctl。")?;
+    if kick.status.success() {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(&kick.stderr);
+    Err(format!(
+        "无法启动网关服务（{}）。",
+        launchctl_detail(&detail)
+    ))
+}
+
+fn launchctl_detail(text: &str) -> String {
+    text.lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("launchctl 失败")
+        .trim()
+        .chars()
+        .take(180)
+        .collect()
 }
 
 fn desktop_config(path: &Path) -> Result<ServiceConfig, String> {
@@ -450,112 +518,157 @@ fn desktop_config(path: &Path) -> Result<ServiceConfig, String> {
     }
 }
 
-fn preferred_port(support: &Path) -> Option<u16> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(support.join("desktop-port"))
-        .ok()?;
-    let mut value = String::new();
-    file.take(16).read_to_string(&mut value).ok()?;
-    value.trim().parse::<u16>().ok().filter(|port| *port != 0)
-}
-
-fn remember_port(support: &Path, port: u16) -> std::io::Result<()> {
-    let mut file = tempfile::NamedTempFile::new_in(support)?;
-    writeln!(file, "{port}")?;
-    file.persist(support.join("desktop-port"))?;
-    Ok(())
-}
-
-fn prepare_helper(
-    support: &Path,
-    data: &Path,
-    executable: &Path,
-    legacy: Option<ServiceConfig>,
-) -> Result<(File, ServiceConfig), String> {
-    if !executable.is_file() {
-        return Err("AirCat.app 中缺少内置服务程序。".into());
-    }
-    std::fs::create_dir_all(data).map_err(|_| "无法创建 AirCat 数据目录。")?;
-    let config = match legacy {
-        Some(config) => config,
-        None => desktop_config(&support.join("desktop-service.plist"))?,
+fn release_desktop_helper(port: u16) {
+    let Some(pid) = listener_pid(port).filter(|pid| *pid > 1 && is_desktop_helper(*pid)) else {
+        return;
     };
-    let log = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(support.join("desktop-service.log"))
-        .map_err(|_| "无法打开 AirCat 服务日志。")?;
-    validate_private(&log)?;
-    Ok((log, config))
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    for _ in 0..20 {
+        if listener_pid(port).is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    std::thread::sleep(Duration::from_millis(200));
+}
+
+fn listener_pid(port: u16) -> Option<u32> {
+    let output = Command::new("/usr/sbin/lsof")
+        .args(["-n", "-P", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .find_map(|value| value.parse().ok())
+}
+
+fn is_desktop_helper(pid: u32) -> bool {
+    let Ok(output) = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "args="])
+        .output()
+    else {
+        return false;
+    };
+    let args = String::from_utf8_lossy(&output.stdout);
+    output.status.success() && args.contains("-desktop-ready") && args.contains("aircat")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{preferred_port, LocalService};
-    use std::{env, error::Error, net::TcpListener, path::PathBuf};
+    use super::{
+        agent_config, app_bundle, read_config, resolve_tokens, write_private_plist, LocalService,
+        ServiceConfig,
+    };
+    use std::{
+        collections::HashMap,
+        env,
+        error::Error,
+        net::TcpListener,
+        os::unix::fs::MetadataExt,
+        path::{Path, PathBuf},
+    };
+
+    fn sample_agent() -> ServiceConfig {
+        agent_config(
+            Path::new("/Applications/AirCat.app/Contents/MacOS/aircat"),
+            Path::new("/tmp/AirCat/data"),
+            Path::new("/tmp/AirCat"),
+            Path::new("/tmp/AirCat/desktop-service.log"),
+            "127.0.0.1:18888".parse().unwrap(),
+            HashMap::from([
+                ("AGENTHUB_ADMIN_TOKEN".into(), "admin".into()),
+                ("AGENTHUB_MCP_TOKEN".into(), "client".into()),
+            ]),
+        )
+    }
+
+    #[test]
+    fn agent_stays_up_at_login_without_a_desktop_parent() {
+        let config = sample_agent();
+        assert!(config.run_at_load && config.keep_alive);
+        assert_eq!(config.label, "com.aircat.local");
+        assert_eq!(config.program_arguments[1], "serve");
+        assert!(!config
+            .program_arguments
+            .iter()
+            .any(|arg| arg == "-desktop-ready"));
+    }
+
+    #[test]
+    fn login_item_is_only_the_packaged_app() {
+        assert!(app_bundle(Path::new("/tmp/target/debug/aircat")).is_none());
+        assert_eq!(
+            app_bundle(Path::new(
+                "/Applications/AirCat.app/Contents/MacOS/AirCatDesktop"
+            )),
+            Some(Path::new("/Applications/AirCat.app"))
+        );
+    }
+
+    #[test]
+    fn agent_plist_roundtrip_keeps_login_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("com.aircat.local.plist");
+        let config = sample_agent();
+        write_private_plist(&path, &config).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().mode();
+        assert_eq!(mode & 0o077, 0);
+        assert_eq!(read_config(&path).unwrap().as_ref(), Some(&config));
+    }
+
+    #[test]
+    fn tokens_prefer_the_launch_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = dir.path().join("agent.plist");
+        let desktop = dir.path().join("desktop.plist");
+        let agent_tokens = ServiceConfig {
+            environment_variables: HashMap::from([
+                ("AGENTHUB_ADMIN_TOKEN".into(), "admin-agent".into()),
+                ("AGENTHUB_MCP_TOKEN".into(), "client-agent".into()),
+            ]),
+            ..ServiceConfig::default()
+        };
+        let desktop_tokens = ServiceConfig {
+            environment_variables: HashMap::from([
+                ("AGENTHUB_ADMIN_TOKEN".into(), "admin-desktop".into()),
+                ("AGENTHUB_MCP_TOKEN".into(), "client-desktop".into()),
+            ]),
+            ..ServiceConfig::default()
+        };
+        write_private_plist(&agent, &agent_tokens).unwrap();
+        write_private_plist(&desktop, &desktop_tokens).unwrap();
+        let tokens = resolve_tokens(&agent, &desktop).unwrap();
+        assert_eq!(
+            tokens.get("AGENTHUB_MCP_TOKEN").map(String::as_str),
+            Some("client-agent")
+        );
+    }
 
     #[test]
     #[ignore = "requires AIRCAT_TEST_CORE and loopback networking"]
-    fn embedded_service_uses_and_remembers_a_free_port_when_default_is_busy(
-    ) -> Result<(), Box<dyn Error>> {
+    fn embedded_service_reports_a_busy_fixed_port() -> Result<(), Box<dyn Error>> {
         let executable =
             PathBuf::from(env::var_os("AIRCAT_TEST_CORE").expect("set AIRCAT_TEST_CORE"));
         let home = tempfile::tempdir()?;
         let occupied = TcpListener::bind(("127.0.0.1", 0))?;
         let default = occupied.local_addr()?;
-        let create_service =
-            || LocalService::with_paths(home.path().to_owned(), executable.clone(), default);
-        let service = create_service()?;
+        let service = LocalService::with_paths(home.path().to_owned(), executable, default)?;
 
-        let (address, port) = tauri::async_runtime::block_on(async {
-            let result = async {
-                let connection = service.connect().await?;
-                let address = reqwest::Url::parse(&connection.address)?;
-                let port = address.port().ok_or("missing the bound port")?;
-                if port == default.port() || preferred_port(&service.support) != Some(port) {
-                    return Err("the fallback port was not selected and saved".into());
-                }
-
-                let gateway = connection.address.clone() + "/v1/mcp/gateway";
-                let unauthenticated = service.client.get(&gateway).send().await?;
-                let authenticated = service
-                    .client
-                    .get(&gateway)
-                    .bearer_auth(connection.admin)
-                    .send()
-                    .await?;
-                if unauthenticated.status() != 401 || !authenticated.status().is_success() {
-                    return Err("the bundled service did not enforce its admin token".into());
-                }
-                let state = authenticated.json::<serde_json::Value>().await?;
-                if state["public_url"] != connection.address {
-                    return Err("the MCP gateway reported the wrong address".into());
-                }
-                Ok::<_, Box<dyn Error>>((connection.address, port))
-            }
-            .await;
-            service.stop();
-            result
-        })?;
-
-        let restarted = create_service()?;
-        let reused = tauri::async_runtime::block_on(async {
-            let result = restarted.connect().await;
-            restarted.stop();
-            result
-        })?;
-        assert_eq!(reused.address, address);
+        let message = match tauri::async_runtime::block_on(service.connect()) {
+            Ok(_) => return Err("a busy fixed port must not move to another port".into()),
+            Err(message) => message,
+        };
+        assert!(
+            message.contains(&default.port().to_string()),
+            "the error should name the fixed port: {message}"
+        );
         assert!(
             TcpListener::bind(default).is_err(),
             "the original listener remains bound"
-        );
-        assert!(
-            TcpListener::bind(("127.0.0.1", port)).is_ok(),
-            "the helper releases its listener on stop"
         );
         Ok(())
     }

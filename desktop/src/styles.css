@@ -1,25 +1,38 @@
 @import "../../web/theme.css";
 @import "../../web/styles.css";
 
+body { position: relative; }
+.app-shell { isolation: isolate; }
 .desktop { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .desktop .window-strip { user-select: none; }
 .desktop.traffic-lights .window-strip { padding-left: 91px; }
-.desktop .workspace { overflow: auto; scrollbar-gutter: stable both-edges; }
+.desktop .workspace { overflow: hidden; }
+.desktop .page { scrollbar-gutter: stable both-edges; }
 .select-field { display: grid; gap: 5px; }
 .select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
 .select-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-trigger svg { color: var(--muted); }
-.select-trigger[data-state=open] { border-color: var(--accent); }
-.select-menu { width: max(var(--radix-select-trigger-width), 104px); max-width: var(--radix-select-content-available-width);
-  max-height: var(--radix-select-content-available-height); overflow: hidden; border: 1px solid var(--line);
-  border-radius: var(--radius-control); color: var(--ink); background: var(--panel); box-shadow: var(--shadow-menu); }
+.select-trigger[data-popup-open] { border-color: var(--accent); }
+.select-positioner { z-index: 40; }
+.select-menu { width: var(--anchor-width); max-height: var(--available-height); overflow: auto; border: 1px solid var(--line);
+  border-radius: 12px; color: var(--ink); background: var(--panel); box-shadow: var(--shadow-menu); outline: none; }
 .select-viewport { padding: 4px; }
-.select-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px;
-  padding: 6px 8px; border-radius: 5px; font-size: 13px; cursor: pointer; outline: none; overflow-wrap: anywhere; }
-.select-option[data-state=checked] { color: var(--accent-text); background: var(--selected); }
-.select-option[data-highlighted] { background: var(--subtle); }
-.select-option[data-state=checked][data-highlighted] { background: var(--selected-hover); }
+.select-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px;
+  padding: 6px 8px; border-radius: 8px; font-size: 13px; cursor: pointer; outline: none; overflow-wrap: anywhere; }
+.select-option[data-selected] { color: var(--accent-text); background: var(--selected); font-weight: 600; }
+.select-option[data-highlighted] { background: var(--hover); }
+.select-option[data-selected][data-highlighted] { background: var(--selected-hover); }
 .select-option svg { flex-shrink: 0; }
-.segmented { display: flex; flex-wrap: wrap; padding: 3px; gap: 3px; border: 1px solid var(--line); border-radius: 7px; width: fit-content; }
-.segmented button { border: 0; background: transparent; border-radius: 4px; padding: 5px 10px; }
-.segmented button[aria-pressed=true] { background: var(--selected); color: var(--accent-text); }
+.check-box { width: 16px; height: 16px; display: inline-grid; place-items: center; flex: none; padding: 0;
+  border: 1px solid var(--control-line); border-radius: 4px; background: var(--field); color: var(--fill-text); }
+.check-box[data-checked] { background: var(--fill); border-color: var(--fill); }
+.check-box svg { width: 12px; height: 12px; }
+.dialog-backdrop { position: fixed; inset: 0; z-index: 20; background: #0005; }
+.dialog-popup { position: fixed; z-index: 21; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: min(500px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-dialog); color: var(--ink); background: var(--panel); box-shadow: var(--shadow-dialog); outline: none; }
+.tooltip-popup { z-index: 30; max-width: 240px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--ink); font-size: 12px; font-weight: 450; line-height: 1.45; box-shadow: var(--shadow-menu); outline: none; }
+.segmented { display: flex; flex-wrap: wrap; padding: 2px; gap: 2px; border: 0; border-radius: 10px; width: fit-content; background: var(--track); }
+.segmented button { border: 0; background: transparent; border-radius: 8px; padding: 5px 10px; color: var(--muted); font-size: 12px; font-weight: 550; }
+.segmented button[aria-pressed=true] { background: var(--fill); color: var(--fill-text); font-weight: 600; }

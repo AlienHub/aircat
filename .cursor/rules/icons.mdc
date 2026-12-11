@@ -1,0 +1,13 @@
+---
+description: 界面图标必须使用 Lucide
+alwaysApply: true
+---
+
+# 图标
+
+界面图标使用 [Lucide](https://lucide.dev/)，与 `desktop` 依赖的 `lucide-react` 同一套。
+
+- 桌面 React：`import { Plus } from 'lucide-react'`，不要再包一层自定义图标组件。
+- 静态网页 `web/`：从 `web/index.html` 的 sprite 引用同一图标名（例如 `#i-plus`）。路径、`viewBox="0 0 24 24"` 和描边与当前 `lucide-react` 版本一致。新增图标时从该依赖拷贝节点，并在桌面与网页一起补上。
+- 不要手绘 SVG、用 `×` 这类字符充当图标，或引入其它图标库。
+- 应用包图标（`.icns`、打包用 png）不是界面图标。

@@ -35,6 +35,9 @@ func (h hub) routes() http.Handler {
 		mux.Handle("POST /v1/mcp/refresh", h.authorizeAdmin(http.HandlerFunc(h.gatewayRefresh)))
 		mux.Handle("POST /v1/mcp/probe", h.authorizeAdmin(http.HandlerFunc(h.gatewayProbe)))
 		mux.Handle("PUT /v1/mcp/connections/{id}", h.authorizeAdmin(http.HandlerFunc(h.gatewaySave)))
+		mux.Handle("GET /v1/mcp/connections/{id}/tools", h.authorizeAdmin(http.HandlerFunc(h.gatewayToolCatalog)))
+		mux.Handle("PUT /v1/mcp/connections/{id}/access", h.authorizeAdmin(http.HandlerFunc(h.gatewaySetAccess)))
+		mux.Handle("PUT /v1/mcp/connections/{id}/tools/{name}", h.authorizeAdmin(http.HandlerFunc(h.gatewaySetTool)))
 		mux.HandleFunc("/mcp/{id}", h.gateway.forward)
 		mux.Handle("/mcp", h.gateway.aggregateHandler())
 	}
@@ -44,13 +47,14 @@ func (h hub) routes() http.Handler {
 func (g *mcpGateway) aggregateHandler() http.Handler {
 	g.start()
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		return g.current(r.Context())
+		return g.serverFor(r.Context(), gatewayClientID(r.Header.Get(gatewayClientHeader), r.UserAgent(), ""))
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !g.requireClientToken(w, r) {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		g.noteClient(gatewayClientID(r.Header.Get(gatewayClientHeader), r.UserAgent(), ""))
 		handler.ServeHTTP(w, r)
 	})
 }
